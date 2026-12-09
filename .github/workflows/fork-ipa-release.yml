@@ -1,0 +1,88 @@
+name: LocalLLM unsigned IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build-and-publish:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      SWIFTLET_REVISION: de1a942241f65ac43290cecffc85d69ea5b52310
+      BUNDLE_ID: com.jeremysball.PrivAI
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Swiftlet
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/leonickson1/Swiftlet.git "$GITHUB_WORKSPACE/../swiftlet"
+          git -C "$GITHUB_WORKSPACE/../swiftlet" checkout --detach "$SWIFTLET_REVISION"
+      - name: Select Xcode and Metal
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_26.2.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          xcrun -sdk iphoneos metal -v || xcodebuild -downloadComponent MetalToolchain
+      - name: Resolve packages
+        run: xcodebuild -resolvePackageDependencies -skipMacroValidation -project localLLM.xcodeproj -scheme localLLM
+      - name: Build unsigned device app
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project localLLM.xcodeproj -scheme localLLM \
+            -skipMacroValidation -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            DEVELOPMENT_TEAM='' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            ONLY_ACTIVE_ARCH=NO build 2>&1 | tee ios-build.log
+      - name: Verify and package IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/localLLM.app"
+          test -f "$APP/Info.plist"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          lipo -verify_arch arm64 "$APP/$EXEC"
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+          mkdir -p stage/Payload
+          ditto "$APP" stage/Payload/localLLM.app
+          IPA="PrivAI-${VERSION}-${GITHUB_RUN_NUMBER}-unsigned.ipa"
+          (cd stage && zip -qry "../$IPA" Payload)
+          unzip -t "$IPA" > /dev/null
+          shasum -a 256 "$IPA" > "$IPA.sha256"
+          echo "IPA=$IPA" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Upload IPA and requested entitlements
+        uses: actions/upload-artifact@v4
+        with:
+          name: priv-ai-unsigned
+          path: |
+            ${{ env.IPA }}
+            ${{ env.IPA }}.sha256
+            localLLM/localLLM.entitlements
+          if-no-files-found: error
+      - name: Publish unsigned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "fork-ios-v${VERSION}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
+            "$IPA" "$IPA.sha256" \
+            --title "Priv AI ${VERSION} (unsigned build ${GITHUB_RUN_NUMBER})" \
+            --notes "Unsigned IPA. Source: ${GITHUB_SHA}; Swiftlet: ${SWIFTLET_REVISION}. Sign for your device before installing. HealthKit and increased-memory entitlements require compatible provisioning." \
+            --target "$GITHUB_SHA"
+      - name: Preserve build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: ios-build.log
+          if-no-files-found: ignore
