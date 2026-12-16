@@ -28,8 +28,7 @@ actor InferenceEngine {
 
         llama_backend_init()
 
-        var modelParams = llama_model_default_params()
-        modelParams.use_mmap = true
+        let modelParams = llama_model_default_params()
 
         guard let m = llama_model_load_from_file(path, modelParams) else {
             throw InferenceError.failedToLoadModel(path)
