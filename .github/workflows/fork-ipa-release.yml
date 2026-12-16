@@ -5,7 +5,7 @@ permissions:
   contents: write
 jobs:
   build-and-publish:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     env:
       SWIFTLET_REVISION: de1a942241f65ac43290cecffc85d69ea5b52310
