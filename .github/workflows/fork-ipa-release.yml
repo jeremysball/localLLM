@@ -49,7 +49,7 @@ jobs:
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/localLLM.app"
           test -f "$APP/Info.plist"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
-          lipo -verify_arch arm64 "$APP/$EXEC"
+          lipo "$APP/$EXEC" -verify_arch arm64
           VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
           mkdir -p stage/Payload
           ditto "$APP" stage/Payload/localLLM.app
